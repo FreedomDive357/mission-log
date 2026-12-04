@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mission Log</title>
+<!-- Makes the app installable on Windows and phones -->
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#05070d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+  /* ---------- Colours & basics ---------- */
+  :root {
+    --bg: #05070d;
+    --panel: rgba(10, 22, 38, 0.85);
+    --cyan: #33e1ff;
+    --cyan-dim: #1b6f85;
+    --magenta: #ff3dbb;
+    --green: #39ff9f;
+    --amber: #ffb547;
+    --text: #cfefff;
+    --muted: #6d8fa3;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse at top, #0d2440 0%, transparent 60%),
+      repeating-linear-gradient(0deg, rgba(51,225,255,0.04) 0 1px, transparent 1px 40px),
+      repeating-linear-gradient(90deg, rgba(51,225,255,0.04) 0 1px, transparent 1px 40px),
+      var(--bg);
+    color: var(--text);
+    font-family: "Consolas", "Cascadia Mono", "Courier New", monospace;
+    display: flex;
+    justify-content: center;
+    padding: 32px 16px;
+    color-scheme: dark;
+  }
+  /* Faint scanlines over everything for a screen feel */
+  body::after {
+    content: "";
+    position: fixed; inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,0.18) 0 2px, transparent 2px 4px);
+    z-index: 100;
+  }
+  .app { width: 100%; max-width: 640px; }
+
+  /* ---------- Header / pilot status ---------- */
+  header {
+    border: 1px solid var(--cyan-dim);
+    background: var(--panel);
+    padding: 18px 20px;
+    clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
+    box-shadow: 0 0 24px rgba(51,225,255,0.15) inset;
+  }
+  .header-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  h1 {
+    margin: 0 0 4px;
+    font-size: 26px;
+    letter-spacing: 6px;
+    color: var(--cyan);
+    text-shadow: 0 0 10px var(--cyan);
+  }
+  .subtitle { color: var(--muted); font-size: 12px; letter-spacing: 2px; }
+  .status-row {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-top: 16px; font-size: 14px; gap: 10px; flex-wrap: wrap;
+  }
+  .rank { color: var(--magenta); text-shadow: 0 0 8px var(--magenta); font-weight: bold; letter-spacing: 2px; }
+  .streak { color: var(--amber); text-shadow: 0 0 8px rgba(255,181,71,0.6); letter-spacing: 1px; }
+  .streak .best { color: var(--muted); text-shadow: none; font-size: 12px; }
+  .xpbar {
+    margin-top: 8px; height: 14px;
+    border: 1px solid var(--cyan-dim);
+    background: #02060b;
+    position: relative; overflow: hidden;
+  }
+  .xpfill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--cyan-dim), var(--cyan));
+    box-shadow: 0 0 12px var(--cyan);
+    transition: width 0.6s ease;
+  }
+
+  /* ---------- Buttons ---------- */
+  .settings-btn {
+    background: transparent; border: 1px solid var(--cyan-dim); color: var(--cyan);
+    font-family: inherit; font-size: 12px; letter-spacing: 2px; padding: 8px 12px; cursor: pointer;
+    white-space: nowrap;
+  }
+  .settings-btn:hover { border-color: var(--cyan); box-shadow: 0 0 10px rgba(51,225,255,0.5); }
+  .small-btn {
+    background: transparent; border: 1px solid var(--cyan-dim); color: var(--muted);
+    font-family: inherit; font-size: 11px; padding: 4px 8px; cursor: pointer;
+  }
+  .small-btn:hover { color: var(--magenta); border-color: var(--magenta); }
+
+  /* ---------- Mission sections ---------- */
+  h2 {
+    font-size: 13px; letter-spacing: 4px; color: var(--cyan);
+    margin: 28px 0 10px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  h2::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--cyan-dim), transparent); }
+  .reset-note { color: var(--muted); font-size: 11px; letter-spacing: 1px; font-weight: normal; }
+
+  .mission {
+    display: flex; align-items: center; gap: 14px;
+    background: var(--panel);
+    border: 1px solid var(--cyan-dim);
+    border-left: 3px solid var(--cyan);
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    transition: border-color 0.3s, opacity 0.3s, transform 0.15s;
+  }
+  .mission:hover { transform: translateX(3px); }
+  .mission.side { border-left-color: var(--magenta); }
+  .mission.overdue { border-left-color: var(--amber); }
+  .mission.done { border-left-color: var(--green); opacity: 0.6; }
+  .mission.done .title { text-decoration: line-through; color: var(--muted); }
+
+  .check {
+    width: 34px; height: 34px; flex-shrink: 0;
+    border: 1px solid var(--cyan);
+    background: transparent; color: var(--cyan);
+    font-family: inherit; font-size: 18px;
+    cursor: pointer;
+    transition: background 0.2s, box-shadow 0.2s;
+  }
+  .check:hover { background: rgba(51,225,255,0.15); box-shadow: 0 0 10px var(--cyan); }
+  .mission.done .check { border-color: var(--green); color: var(--green); }
+
+  .info { flex: 1; min-width: 0; }
+  .title { font-size: 15px; }
+  .meta { font-size: 11px; color: var(--muted); margin-top: 3px; letter-spacing: 1px; }
+  .meta .warn { color: var(--amber); }
+  .meta .soon { color: var(--magenta); }
+  .pips { display: flex; gap: 5px; margin-top: 6px; }
+  .pip { width: 22px; height: 6px; border: 1px solid var(--cyan-dim); }
+  .pip.on { background: var(--green); border-color: var(--green); box-shadow: 0 0 6px var(--green); }
+
+  /* ---------- Calendar ---------- */
+  .calendar {
+    background: var(--panel);
+    border: 1px solid var(--cyan-dim);
+    padding: 14px;
+  }
+  .cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .cal-title { letter-spacing: 3px; color: var(--cyan); font-size: 14px; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .cal-dow { text-align: center; font-size: 10px; color: var(--muted); letter-spacing: 1px; padding-bottom: 4px; }
+  .cal-day {
+    position: relative;
+    aspect-ratio: 1.3;
+    border: 1px solid rgba(27,111,133,0.4);
+    background: rgba(2,6,11,0.6);
+    font-family: inherit; color: var(--text); font-size: 12px;
+    padding: 4px; text-align: left; vertical-align: top;
+    cursor: pointer;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .cal-day:hover { border-color: var(--cyan); }
+  .cal-day.empty { visibility: hidden; }
+  .cal-day.past { color: var(--muted); }
+  .cal-day.today { border-color: var(--cyan); box-shadow: 0 0 8px rgba(51,225,255,0.5) inset; color: var(--cyan); }
+  .cal-day.sweep { background: rgba(57,255,159,0.12); }
+  .cal-day.sweep::after {
+    content: "★"; position: absolute; top: 3px; right: 5px; font-size: 10px; color: var(--green);
+  }
+  .dots { display: flex; gap: 3px; flex-wrap: wrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--magenta); box-shadow: 0 0 5px var(--magenta); }
+  .dot.done { background: var(--green); box-shadow: none; opacity: 0.6; }
+  .legend { display: flex; gap: 16px; margin-top: 10px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .day-detail { margin-top: 12px; font-size: 12px; }
+  .day-detail .meta { margin-bottom: 6px; }
+
+  /* ---------- Settings window ---------- */
+  .overlay {
+    position: fixed; inset: 0;
+    background: rgba(0, 4, 10, 0.75);
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px; z-index: 20;
+  }
+  .overlay.hidden { display: none; }
+  .modal {
+    width: 100%; max-width: 460px;
+    background: #071422;
+    border: 1px solid var(--cyan);
+    box-shadow: 0 0 30px rgba(51,225,255,0.3);
+    padding: 20px;
+    clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
+  }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .modal-head h3 { margin: 0; color: var(--cyan); letter-spacing: 4px; font-size: 16px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 11px; color: var(--muted); letter-spacing: 2px; margin-bottom: 5px; }
+  .field.hidden { display: none; }
+  input, select {
+    width: 100%;
+    background: #02060b; border: 1px solid var(--cyan-dim); color: var(--text);
+    font-family: inherit; font-size: 13px; padding: 8px 10px;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 8px rgba(51,225,255,0.4); }
+  .add-btn {
+    width: 100%;
+    background: var(--cyan); color: #02060b; border: none;
+    font-family: inherit; font-weight: bold; letter-spacing: 2px; padding: 10px 14px; cursor: pointer;
+  }
+  .add-btn:hover { box-shadow: 0 0 14px var(--cyan); }
+
+  /* ---------- Pop-up notifications ---------- */
+  #toasts { position: fixed; top: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 30; }
+  .toast {
+    background: rgba(5, 20, 30, 0.95);
+    border: 1px solid var(--green); color: var(--green);
+    padding: 10px 16px; letter-spacing: 2px; font-size: 13px;
+    box-shadow: 0 0 16px rgba(57,255,159,0.4);
+    animation: slideIn 0.3s ease, fadeOut 0.4s ease 2.4s forwards;
+  }
+  .toast.level { border-color: var(--magenta); color: var(--magenta); box-shadow: 0 0 20px rgba(255,61,187,0.5); font-size: 16px; }
+  .toast.streak { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 20px rgba(255,181,71,0.5); }
+  @keyframes slideIn { from { transform: translateX(120%); } to { transform: translateX(0); } }
+  @keyframes fadeOut { to { opacity: 0; transform: translateY(-10px); } }
+
+  .flash { animation: flash 0.5s ease; }
+  @keyframes flash { 0% { box-shadow: 0 0 0 var(--green); } 40% { box-shadow: 0 0 24px var(--green); } 100% { box-shadow: 0 0 0 var(--green); } }
+
+  /* ---------- Page tabs ---------- */
+  .tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+  .tab {
+    flex: 1; background: transparent; border: 1px solid var(--cyan-dim); color: var(--muted);
+    font-family: inherit; font-size: 13px; letter-spacing: 3px; padding: 10px; cursor: pointer;
+  }
+  .tab:hover { color: var(--cyan); border-color: var(--cyan); }
+  .tab.active { background: var(--cyan); border-color: var(--cyan); color: #02060b; font-weight: bold; box-shadow: 0 0 12px rgba(51,225,255,0.5); }
+  .page.hidden { display: none; }
+
+  /* ---------- Budget page ---------- */
+  :root { --red: #ff4d5e; }
+  .month-switch { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .month-switch .cal-title { min-width: 150px; text-align: center; }
+  .money-summary { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 14px; font-size: 14px; }
+  .money-summary .big { font-size: 20px; color: var(--cyan); text-shadow: 0 0 8px rgba(51,225,255,0.5); }
+  .bar-row {
+    background: var(--panel); border: 1px solid var(--cyan-dim);
+    padding: 12px 14px; margin-bottom: 10px; cursor: default;
+  }
+  .bar-label { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 15px; }
+  .bar-val { font-size: 12px; color: var(--text); white-space: nowrap; }
+  .bar-track {
+    height: 10px; margin-top: 8px;
+    background: #02060b; border: 1px solid rgba(27,111,133,0.6); border-radius: 4px; overflow: hidden;
+  }
+  .bar-track.big { height: 14px; }
+  .bar-fill { height: 100%; width: 0; background: var(--cyan); border-radius: 0 4px 4px 0; transition: width 0.6s ease; }
+  .bar-fill.near { background: var(--amber); }
+  .bar-fill.over { background: var(--red); }
+  .meta .bad { color: var(--red); }
+  .expense-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .expense-form .wide { grid-column: 1 / -1; }
+  .expense-list { background: var(--panel); border: 1px solid var(--cyan-dim); }
+  .exp-row { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-bottom: 1px solid rgba(27,111,133,0.35); font-size: 13px; }
+  .exp-row:last-child { border-bottom: none; }
+  .exp-row .date { color: var(--muted); font-size: 11px; width: 80px; flex-shrink: 0; }
+  .exp-row .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .exp-row .cat { color: var(--muted); font-size: 11px; }
+  .exp-row .amt { white-space: nowrap; }
+  .cat-edit { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+  .cat-edit span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .cat-edit input { width: 110px; }
+  .modal h4 { font-size: 11px; color: var(--muted); letter-spacing: 2px; margin: 18px 0 8px; font-weight: normal; }
+  #tip {
+    position: fixed; display: none; pointer-events: none; z-index: 40;
+    background: #071422; border: 1px solid var(--cyan); color: var(--text);
+    padding: 8px 10px; font-size: 12px; line-height: 1.6; white-space: pre;
+    box-shadow: 0 0 12px rgba(51,225,255,0.3);
+  }
+
+  footer { text-align: center; color: var(--muted); font-size: 11px; margin-top: 30px; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="tabs">
+    <button class="tab" data-page="missions" onclick="showPage('missions')">◈ MISSIONS</button>
+    <button class="tab" data-page="budget" onclick="showPage('budget')">◈ BUDGET</button>
+  </nav>
+
+  <!-- ==================== MISSIONS PAGE ==================== -->
+  <div class="page" id="page-missions">
+  <header>
+    <div class="header-top">
+      <div>
+        <h1>MISSION LOG</h1>
+        <div class="subtitle" id="stardate"></div>
+      </div>
+      <button class="settings-btn" onclick="openSettings()">⚙ SETTINGS</button>
+    </div>
+    <div class="status-row">
+      <span>PILOT RANK: <span class="rank" id="rank"></span></span>
+      <span class="streak" id="streak"></span>
+      <span id="xptext"></span>
+    </div>
+    <div class="xpbar"><div class="xpfill" id="xpfill"></div></div>
+  </header>
+
+  <h2>DAILY MISSIONS <span class="reset-note">// reset at midnight</span></h2>
+  <div id="daily"></div>
+
+  <h2>WEEKLY MISSIONS <span class="reset-note">// reset every Monday</span></h2>
+  <div id="weekly"></div>
+
+  <h2>SIDE MISSIONS <span class="reset-note">// one-off, on a set date</span></h2>
+  <div id="side"></div>
+
+  <h2>CALENDAR</h2>
+  <div class="calendar">
+    <div class="cal-head">
+      <button class="small-btn" onclick="changeMonth(-1)">◀</button>
+      <span class="cal-title" id="calTitle"></span>
+      <button class="small-btn" onclick="changeMonth(1)">▶</button>
+    </div>
+    <div class="cal-grid" id="calGrid"></div>
+    <div class="legend">
+      <span><span class="dot"></span> side mission</span>
+      <span><span class="dot done"></span> side mission done</span>
+      <span><span style="color:var(--green)">★</span> all dailies done</span>
+    </div>
+    <div class="day-detail" id="dayDetail"></div>
+  </div>
+  </div>
+
+  <!-- ==================== BUDGET PAGE ==================== -->
+  <div class="page hidden" id="page-budget">
+    <header>
+      <div class="header-top">
+        <div>
+          <h1>BUDGET LOG</h1>
+          <div class="subtitle">RESOURCE MANAGEMENT</div>
+        </div>
+        <button class="settings-btn" onclick="openBudgetSettings()">⚙ CATEGORIES</button>
+      </div>
+      <div class="month-switch">
+        <button class="small-btn" onclick="changeBudgetMonth(-1)">◀</button>
+        <span class="cal-title" id="budMonthTitle"></span>
+        <button class="small-btn" onclick="changeBudgetMonth(1)">▶</button>
+      </div>
+      <div class="money-summary" id="moneySummary"></div>
+      <div class="bar-track big" id="totalBarRow"><div class="bar-fill" id="totalBar"></div></div>
+    </header>
+
+    <h2>LOG EXPENSE</h2>
+    <form class="expense-form" id="expenseForm">
+      <input type="number" id="expAmount" placeholder="Amount" min="0.01" step="0.01" required>
+      <select id="expCat" required></select>
+      <input type="date" id="expDate" required>
+      <input type="text" id="expNote" placeholder="Note (optional)">
+      <button class="add-btn wide" type="submit">− LOG EXPENSE</button>
+    </form>
+    <div class="meta" id="noCatHint" style="margin-top:8px"></div>
+
+    <h2>CATEGORIES <span class="reset-note">// budget vs spent this month</span></h2>
+    <div id="budgetBars"></div>
+
+    <h2>EXPENSES THIS MONTH</h2>
+    <div id="expenseList"></div>
+  </div>
+
+  <footer>Progress is saved automatically on this computer.</footer>
+</div>
+
+<!-- Settings window (hidden until you click ⚙ SETTINGS) -->
+<div class="overlay hidden" id="settings" onclick="if (event.target === this) closeSettings()">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>⚙ SETTINGS</h3>
+      <button class="small-btn" onclick="closeSettings()">✕ CLOSE</button>
+    </div>
+    <form id="addForm">
+      <div class="field">
+        <label for="newTitle">NEW MISSION</label>
+        <input type="text" id="newTitle" placeholder="e.g. Call the dentist" required>
+      </div>
+      <div class="field">
+        <label for="newType">TYPE</label>
+        <select id="newType">
+          <option value="daily">Daily — resets every day</option>
+          <option value="weekly">Weekly — resets every Monday</option>
+          <option value="side">Side mission — one-off on a date</option>
+        </select>
+      </div>
+      <div class="field" id="goalField">
+        <label for="newGoal">TIMES NEEDED</label>
+        <input type="number" id="newGoal" min="1" max="14" value="1">
+      </div>
+      <div class="field hidden" id="dateField">
+        <label for="newDate">DATE</label>
+        <input type="date" id="newDate">
+      </div>
+      <button class="add-btn" type="submit">+ ADD MISSION</button>
+    </form>
+  </div>
+</div>
+
+<!-- Budget categories window -->
+<div class="overlay hidden" id="budgetSettings" onclick="if (event.target === this) closeBudgetSettings()">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>⚙ CATEGORIES</h3>
+      <button class="small-btn" onclick="closeBudgetSettings()">✕ CLOSE</button>
+    </div>
+    <form id="catForm">
+      <div class="field">
+        <label for="catName">NEW CATEGORY</label>
+        <input type="text" id="catName" placeholder="e.g. Groceries" required>
+      </div>
+      <div class="field">
+        <label for="catBudget">MONTHLY BUDGET</label>
+        <input type="number" id="catBudget" min="0" step="0.01" placeholder="e.g. 300" required>
+      </div>
+      <button class="add-btn" type="submit">+ ADD CATEGORY</button>
+    </form>
+    <h4>YOUR CATEGORIES (EDIT THE AMOUNT TO CHANGE A BUDGET)</h4>
+    <div id="catList"></div>
+    <div class="field" style="margin-top:16px">
+      <label for="currencyInput">CURRENCY SYMBOL</label>
+      <input type="text" id="currencyInput" maxlength="4" style="width:80px">
+    </div>
+  </div>
+</div>
+
+<div id="tip"></div>
+<div id="toasts"></div>
+
+<script>
+// ===================== SETTINGS =====================
+const XP_PER_STEP = 10;      // XP for each tick (e.g. each gym visit)
+const XP_COMPLETE = 25;      // bonus XP when a mission is fully completed
+const XP_SWEEP = 20;         // bonus XP for finishing ALL daily missions in a day
+const XP_PER_LEVEL = 100;    // XP needed for each level
+const RANKS = ["CADET", "ENSIGN", "LIEUTENANT", "COMMANDER", "CAPTAIN", "COMMODORE", "ADMIRAL"];
+const SAVE_KEY = "missionLog.v1";
+
+// The missions you start with the very first time
+const STARTING_MISSIONS = [
+  { title: "Apply for a job",          type: "daily",  goal: 1 },
+  { title: "Do stretching exercise",   type: "daily",  goal: 1 },
+  { title: "Clean up room",            type: "daily",  goal: 1 },
+  { title: "Go to the gym",            type: "weekly", goal: 3 },
+];
+
+// ===================== DATE HELPERS =====================
+// Dates are stored as text like "2026-11-27"
+function todayKey(d = new Date()) {
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function parseKey(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+function addDays(key, n) {
+  const d = parseKey(key);
+  d.setDate(d.getDate() + n);
+  return todayKey(d);
+}
+function weekKey(d = new Date()) {
+  const monday = new Date(d);
+  monday.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // go back to Monday
+  return todayKey(monday);
+}
+function prettyDate(key) {
+  return parseKey(key).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).toUpperCase();
+}
+
+// ===================== SAVE / LOAD =====================
+let state = load();
+
+function load() {
+  let saved = null;
+  try { saved = localStorage.getItem(SAVE_KEY); } catch (e) { /* saving not available here */ }
+  const s = saved ? JSON.parse(saved) : {
+    xp: 0,
+    lastDay: todayKey(),
+    lastWeek: weekKey(),
+    missions: STARTING_MISSIONS.map((m, i) => ({ id: Date.now() + i, ...m, progress: 0 })),
+  };
+  s.history = s.history || [];   // days on which all daily missions were finished
+  return s;
+}
+function save() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* saving not available here */ }
+}
+
+// Reset daily missions on a new day, weekly missions on a new week
+function checkResets() {
+  let changed = false;
+  if (state.lastDay !== todayKey()) {
+    state.missions.filter(m => m.type === "daily").forEach(m => m.progress = 0);
+    state.lastDay = todayKey();
+    changed = true;
+  }
+  if (state.lastWeek !== weekKey()) {
+    state.missions.filter(m => m.type === "weekly").forEach(m => m.progress = 0);
+    state.lastWeek = weekKey();
+    changed = true;
+  }
+  if (changed) { save(); render(); }
+}
+
+// ===================== XP & LEVELS =====================
+function level() { return Math.floor(state.xp / XP_PER_LEVEL) + 1; }
+function rankName(lvl) { return RANKS[Math.min(lvl - 1, RANKS.length - 1)]; }
+
+function addXp(amount) {
+  const before = level();
+  state.xp = Math.max(0, state.xp + amount);
+  const after = level();
+  if (after > before) toast(`▲ PROMOTED: LEVEL ${after} — ${rankName(after)}`, "level");
+}
+
+// ===================== STREAK =====================
+// Current streak = days in a row (ending today or yesterday) with all dailies done
+function currentStreak() {
+  const days = new Set(state.history);
+  let day = todayKey();
+  if (!days.has(day)) day = addDays(day, -1); // today isn't finished yet — still counts from yesterday
+  let count = 0;
+  while (days.has(day)) { count++; day = addDays(day, -1); }
+  return count;
+}
+function bestStreak() {
+  const sorted = [...state.history].sort();
+  let best = 0, run = 0, prev = null;
+  for (const day of sorted) {
+    run = (prev && addDays(prev, 1) === day) ? run + 1 : 1;
+    best = Math.max(best, run);
+    prev = day;
+  }
+  return best;
+}
+// Called after any change: did we just finish (or un-finish) all of today's dailies?
+function updateSweep() {
+  const dailies = state.missions.filter(m => m.type === "daily");
+  const allDone = dailies.length > 0 && dailies.every(m => m.progress >= m.goal);
+  const today = todayKey();
+  const recorded = state.history.includes(today);
+  if (allDone && !recorded) {
+    state.history.push(today);
+    addXp(XP_SWEEP);
+    toast(`★ ALL DAILIES DONE — STREAK ${currentStreak()} DAY${currentStreak() === 1 ? "" : "S"}  +${XP_SWEEP} XP`, "streak");
+  } else if (!allDone && recorded) {
+    state.history = state.history.filter(d => d !== today);
+    addXp(-XP_SWEEP);
+  }
+}
+
+// ===================== ACTIONS =====================
+function advance(id) {
+  const m = state.missions.find(m => m.id === id);
+  if (m.progress >= m.goal) { undo(id); return; } // clicking a finished mission undoes it
+  m.progress++;
+  let gained = XP_PER_STEP;
+  if (m.progress === m.goal) {
+    gained += XP_COMPLETE;
+    if (m.type === "side") m.doneOn = todayKey();
+    toast(`✔ MISSION COMPLETE  +${gained} XP`);
+  } else {
+    toast(`+${gained} XP  (${m.progress}/${m.goal})`);
+  }
+  addXp(gained);
+  updateSweep();
+  save(); render(id);
+}
+
+function undo(id) {
+  const m = state.missions.find(m => m.id === id);
+  if (m.progress === 0) return;
+  const lost = XP_PER_STEP + (m.progress === m.goal ? XP_COMPLETE : 0);
+  m.progress--;
+  delete m.doneOn;
+  addXp(-lost);
+  updateSweep();
+  save(); render();
+}
+
+function removeMission(id) {
+  const m = state.missions.find(m => m.id === id);
+  if (!confirm(`Abort mission "${m.title}"? It will be removed from the log.`)) return;
+  state.missions = state.missions.filter(m => m.id !== id);
+  updateSweep();
+  save(); render();
+}
+
+// ===================== SETTINGS WINDOW =====================
+const typeSelect = document.getElementById("newType");
+
+function openSettings(dateKey) {
+  document.getElementById("settings").classList.remove("hidden");
+  if (dateKey) {  // opened from the calendar: prepare a side mission on that date
+    typeSelect.value = "side";
+    document.getElementById("newDate").value = dateKey;
+  } else {
+    document.getElementById("newDate").value = todayKey();
+  }
+  updateFormFields();
+  document.getElementById("newTitle").focus();
+}
+function closeSettings() { document.getElementById("settings").classList.add("hidden"); }
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeSettings(); closeBudgetSettings(); } });
+
+// Show "times needed" for daily/weekly, "date" for side missions
+function updateFormFields() {
+  const side = typeSelect.value === "side";
+  document.getElementById("goalField").classList.toggle("hidden", side);
+  document.getElementById("dateField").classList.toggle("hidden", !side);
+  document.getElementById("newDate").required = side;
+}
+typeSelect.addEventListener("change", updateFormFields);
+
+document.getElementById("addForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const title = document.getElementById("newTitle").value.trim();
+  if (!title) return;
+  const type = typeSelect.value;
+  const mission = { id: Date.now(), title, type, goal: 1, progress: 0 };
+  if (type === "side") {
+    mission.date = document.getElementById("newDate").value || todayKey();
+    const d = parseKey(mission.date);
+    calYear = d.getFullYear(); calMonth = d.getMonth();  // jump calendar to that month
+  } else {
+    mission.goal = Math.max(1, parseInt(document.getElementById("newGoal").value) || 1);
+  }
+  state.missions.push(mission);
+  document.getElementById("newTitle").value = "";
+  document.getElementById("newGoal").value = 1;
+  updateSweep();
+  save(); render();
+  toast(`+ MISSION ADDED: ${title.toUpperCase()}`);
+  closeSettings();
+});
+
+// ===================== CALENDAR =====================
+let calYear = new Date().getFullYear();
+let calMonth = new Date().getMonth();   // 0 = January
+let selectedDay = null;
+
+function changeMonth(step) {
+  calMonth += step;
+  if (calMonth < 0) { calMonth = 11; calYear--; }
+  if (calMonth > 11) { calMonth = 0; calYear++; }
+  renderCalendar();
+}
+
+function selectDay(key) {
+  selectedDay = key;
+  renderCalendar();
+}
+
+function renderCalendar() {
+  const first = new Date(calYear, calMonth, 1);
+  document.getElementById("calTitle").textContent =
+    first.toLocaleDateString("en-GB", { month: "long", year: "numeric" }).toUpperCase();
+
+  const today = todayKey();
+  const sweeps = new Set(state.history);
+  const sides = state.missions.filter(m => m.type === "side");
+  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  const blanks = (first.getDay() + 6) % 7;  // weeks start on Monday
+
+  let html = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].map(d => `<div class="cal-dow">${d}</div>`).join("");
+  for (let i = 0; i < blanks; i++) html += `<div class="cal-day empty"></div>`;
+  for (let day = 1; day <= daysInMonth; day++) {
+    const key = todayKey(new Date(calYear, calMonth, day));
+    const onDay = sides.filter(m => m.date === key);
+    const classes = ["cal-day"];
+    if (key === today) classes.push("today");
+    else if (key < today) classes.push("past");
+    if (sweeps.has(key)) classes.push("sweep");
+    const dots = onDay.map(m => `<span class="dot ${m.progress >= m.goal ? "done" : ""}"></span>`).join("");
+    const tip = onDay.length ? onDay.map(m => m.title).join(", ") : "Click to see or add side missions";
+    html += `<button class="${classes.join(" ")}" style="${key === selectedDay ? "border-color:var(--magenta)" : ""}"
+               onclick="selectDay('${key}')" title="${escapeHtml(tip)}">
+               <span>${day}</span><span class="dots">${dots}</span></button>`;
+  }
+  document.getElementById("calGrid").innerHTML = html;
+
+  // Details for the clicked day
+  const detail = document.getElementById("dayDetail");
+  if (!selectedDay) { detail.innerHTML = ""; return; }
+  const list = sides.filter(m => m.date === selectedDay);
+  detail.innerHTML = `
+    <div class="meta">${prettyDate(selectedDay)}${sweeps.has(selectedDay) ? " · ★ ALL DAILIES DONE" : ""}</div>
+    ${list.length ? list.map(m => `<div>${m.progress >= m.goal ? "✔" : "◇"} ${escapeHtml(m.title)}</div>`).join("") : `<div class="meta">No side missions on this day.</div>`}
+    <button class="small-btn" style="margin-top:8px" onclick="openSettings('${selectedDay}')">+ ADD SIDE MISSION ON THIS DAY</button>`;
+}
+
+// ===================== DRAWING THE SCREEN =====================
+function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function missionHtml(m) {
+  const done = m.progress >= m.goal;
+  const today = todayKey();
+  const overdue = m.type === "side" && !done && m.date < today;
+  const pips = m.goal > 1
+    ? `<div class="pips">${Array.from({ length: m.goal }, (_, i) => `<div class="pip ${i < m.progress ? "on" : ""}"></div>`).join("")}</div>`
+    : "";
+  const reward = XP_PER_STEP * m.goal + XP_COMPLETE;
+  let status = done ? "COMPLETE" : (m.goal > 1 ? `PROGRESS ${m.progress}/${m.goal}` : "ACTIVE");
+  if (m.type === "side") {
+    if (done) status = "COMPLETE";
+    else if (overdue) status = `<span class="warn">OVERDUE · ${prettyDate(m.date)}</span>`;
+    else if (m.date === today) status = `<span class="soon">DUE TODAY</span>`;
+    else status = `DUE ${prettyDate(m.date)}`;
+  }
+  const classes = ["mission", m.type, done ? "done" : "", overdue ? "overdue" : ""].join(" ");
+  return `
+    <div class="${classes}" id="m-${m.id}">
+      <button class="check" onclick="advance(${m.id})" title="${done ? "Click to undo" : "Log progress"}">${done ? "✔" : (m.goal > 1 ? "+" : "")}</button>
+      <div class="info">
+        <div class="title">${escapeHtml(m.title)}</div>
+        <div class="meta">${status} · REWARD ${reward} XP</div>
+        ${pips}
+      </div>
+      ${m.goal > 1 && m.progress > 0 && !done ? `<button class="small-btn" onclick="undo(${m.id})" title="Undo one">−1</button>` : ""}
+      <button class="small-btn" onclick="removeMission(${m.id})" title="Remove mission">✕</button>
+    </div>`;
+}
+
+function render(flashId) {
+  const today = todayKey();
+  const lists = {
+    daily: state.missions.filter(m => m.type === "daily"),
+    weekly: state.missions.filter(m => m.type === "weekly"),
+    // Side missions: show upcoming + overdue; finished ones vanish after their day has passed
+    side: state.missions
+      .filter(m => m.type === "side" && !(m.progress >= m.goal && (m.doneOn || m.date) < today))
+      .sort((a, b) => a.date.localeCompare(b.date)),
+  };
+  for (const type in lists) {
+    document.getElementById(type).innerHTML = lists[type].length
+      ? lists[type].map(missionHtml).join("")
+      : `<div class="meta">No ${type} missions. Add one in ⚙ Settings${type === "side" ? " or by clicking a calendar day" : ""}.</div>`;
+  }
+
+  const lvl = level();
+  document.getElementById("rank").textContent = `LV ${lvl} ${rankName(lvl)}`;
+  const into = state.xp % XP_PER_LEVEL;
+  document.getElementById("xptext").textContent = `${into} / ${XP_PER_LEVEL} XP`;
+  document.getElementById("xpfill").style.width = (into / XP_PER_LEVEL * 100) + "%";
+
+  const streak = currentStreak();
+  document.getElementById("streak").innerHTML =
+    `⚡ STREAK ${streak} DAY${streak === 1 ? "" : "S"} <span class="best">(BEST ${bestStreak()})</span>`;
+
+  document.getElementById("stardate").textContent =
+    "STARDATE " + new Date().toLocaleDateString("en-GB", { weekday: "long", year: "numeric", month: "long", day: "numeric" }).toUpperCase();
+
+  renderCalendar();
+  if (flashId) document.getElementById("m-" + flashId)?.classList.add("flash");
+}
+
+function toast(text, kind = "") {
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.textContent = text;
+  document.getElementById("toasts").appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+}
+
+// ===================== START =====================
+checkResets();
+render();
+setInterval(checkResets, 60 * 1000); // check once a minute in case the app stays open past midnight
+
+// Offline support — only works once the app is online (not when opened as a local file)
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  navigator.serviceWorker.register("sw.js");
+}
+
+// ===================== PAGE TABS =====================
+function showPage(name) {
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("hidden", p.id !== "page-" + name));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.page === name));
+  try { localStorage.setItem("missionLog.page", name); } catch (e) { }
+}
+
+// ===================== BUDGET PAGE =====================
+const BUDGET_KEY = "missionLog.budget.v1";
+let budget = loadBudget();
+let budYear = new Date().getFullYear();
+let budMonth = new Date().getMonth();   // 0 = January
+
+function loadBudget() {
+  let saved = null;
+  try { saved = localStorage.getItem(BUDGET_KEY); } catch (e) { }
+  return saved ? JSON.parse(saved) : { currency: "€", categories: [], expenses: [] };
+}
+function saveBudget() {
+  try { localStorage.setItem(BUDGET_KEY, JSON.stringify(budget)); } catch (e) { }
+}
+function money(n) {
+  return budget.currency + Math.abs(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function monthPrefix() { return budYear + "-" + String(budMonth + 1).padStart(2, "0"); }
+
+function changeBudgetMonth(step) {
+  budMonth += step;
+  if (budMonth < 0) { budMonth = 11; budYear--; }
+  if (budMonth > 11) { budMonth = 0; budYear++; }
+  renderBudget();
+}
+
+// Works out the colour and the "left / over" text for a bar
+function barStatus(spent, limit) {
+  const ratio = limit > 0 ? spent / limit : (spent > 0 ? Infinity : 0);
+  if (ratio > 1) return { cls: "over", text: `<span class="bad">▲ OVER BUDGET BY ${money(spent - limit)}</span>` };
+  if (ratio >= 0.9) return { cls: "near", text: `<span class="warn">⚠ ONLY ${money(limit - spent)} LEFT</span>` };
+  return { cls: "", text: `${money(limit - spent)} LEFT` };
+}
+function pct(spent, limit) { return limit > 0 ? Math.min(100, spent / limit * 100) : (spent > 0 ? 100 : 0); }
+
+function renderBudget() {
+  const prefix = monthPrefix();
+  const monthExpenses = budget.expenses.filter(e => e.date.startsWith(prefix));
+  const spentBy = {};
+  monthExpenses.forEach(e => spentBy[e.catId] = (spentBy[e.catId] || 0) + e.amount);
+
+  document.getElementById("budMonthTitle").textContent =
+    new Date(budYear, budMonth, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" }).toUpperCase();
+
+  // --- Totals at the top ---
+  const totalBudget = budget.categories.reduce((sum, c) => sum + c.budget, 0);
+  const totalSpent = monthExpenses.reduce((sum, e) => sum + e.amount, 0);
+  const total = barStatus(totalSpent, totalBudget);
+  document.getElementById("moneySummary").innerHTML = `
+    <span>SPENT <span class="big">${money(totalSpent)}</span> OF ${money(totalBudget)}</span>
+    <span class="meta" style="margin:0">${total.text}</span>`;
+  const totalBar = document.getElementById("totalBar");
+  totalBar.className = "bar-fill " + total.cls;
+  totalBar.style.width = pct(totalSpent, totalBudget) + "%";
+  document.getElementById("totalBarRow").dataset.tip =
+    `Total budget: ${money(totalBudget)}\nSpent:        ${money(totalSpent)}\n${totalSpent > totalBudget ? "Over:         " : "Left:         "}${money(totalBudget - totalSpent)}`;
+
+  // --- One bar per category ---
+  document.getElementById("budgetBars").innerHTML = budget.categories.length
+    ? budget.categories.map(c => {
+        const spent = spentBy[c.id] || 0;
+        const s = barStatus(spent, c.budget);
+        const count = monthExpenses.filter(e => e.catId === c.id).length;
+        const tip = `${c.name}\nBudget: ${money(c.budget)}\nSpent:  ${money(spent)}\n${spent > c.budget ? "Over:   " : "Left:   "}${money(c.budget - spent)}\n${count} expense${count === 1 ? "" : "s"}`;
+        return `
+          <div class="bar-row" data-tip="${escapeHtml(tip)}">
+            <div class="bar-label">
+              <span>${escapeHtml(c.name)}</span>
+              <span class="bar-val">${money(spent)} / ${money(c.budget)}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill ${s.cls}" style="width:${pct(spent, c.budget)}%"></div></div>
+            <div class="meta">${s.text}</div>
+          </div>`;
+      }).join("")
+    : `<div class="meta">No categories yet. Add your first one in ⚙ CATEGORIES.</div>`;
+
+  // --- Expense list (newest first) ---
+  const catName = id => (budget.categories.find(c => c.id === id) || { name: "?" }).name;
+  document.getElementById("expenseList").innerHTML = monthExpenses.length
+    ? `<div class="expense-list">${[...monthExpenses].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(e => `
+        <div class="exp-row">
+          <span class="date">${prettyDate(e.date)}</span>
+          <span class="what">${e.note ? `${escapeHtml(e.note)} <span class="cat">· ${escapeHtml(catName(e.catId))}</span>` : escapeHtml(catName(e.catId))}</span>
+          <span class="amt">${money(e.amount)}</span>
+          <button class="small-btn" onclick="deleteExpense(${e.id})" title="Delete expense">✕</button>
+        </div>`).join("")}</div>`
+    : `<div class="meta">No expenses logged this month.</div>`;
+
+  // --- Category dropdown in the expense form ---
+  const select = document.getElementById("expCat");
+  const previous = select.value;
+  select.innerHTML = budget.categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+  if (budget.categories.some(c => String(c.id) === previous)) select.value = previous;
+  const noCats = budget.categories.length === 0;
+  document.querySelectorAll("#expenseForm input, #expenseForm select, #expenseForm button").forEach(el => el.disabled = noCats);
+  document.getElementById("noCatHint").textContent = noCats ? "Add a category in ⚙ CATEGORIES before logging expenses." : "";
+  const dateInput = document.getElementById("expDate");
+  if (!dateInput.value) dateInput.value = todayKey();
+
+  renderCategoryList();
+}
+
+document.getElementById("expenseForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const amount = Math.round(parseFloat(document.getElementById("expAmount").value) * 100) / 100;
+  if (!(amount > 0)) return;
+  const catId = Number(document.getElementById("expCat").value);
+  const date = document.getElementById("expDate").value || todayKey();
+  budget.expenses.push({ id: Date.now(), catId, amount, date, note: document.getElementById("expNote").value.trim() });
+  const d = parseKey(date);
+  budYear = d.getFullYear(); budMonth = d.getMonth();   // show the month the expense belongs to
+  document.getElementById("expAmount").value = "";
+  document.getElementById("expNote").value = "";
+  saveBudget(); renderBudget();
+  toast(`− ${money(amount)} LOGGED · ${budget.categories.find(c => c.id === catId).name.toUpperCase()}`);
+});
+
+function deleteExpense(id) {
+  const e = budget.expenses.find(e => e.id === id);
+  if (!confirm(`Delete expense of ${money(e.amount)}?`)) return;
+  budget.expenses = budget.expenses.filter(e => e.id !== id);
+  saveBudget(); renderBudget();
+}
+
+// --- Categories window ---
+function openBudgetSettings() {
+  document.getElementById("budgetSettings").classList.remove("hidden");
+  document.getElementById("tip").style.display = "none";
+  document.getElementById("currencyInput").value = budget.currency;
+  renderCategoryList();
+  document.getElementById("catName").focus();
+}
+function closeBudgetSettings() { document.getElementById("budgetSettings").classList.add("hidden"); }
+
+function renderCategoryList() {
+  document.getElementById("catList").innerHTML = budget.categories.length
+    ? budget.categories.map(c => `
+        <div class="cat-edit">
+          <span>${escapeHtml(c.name)}</span>
+          <input type="number" min="0" step="0.01" value="${c.budget}" onchange="setCategoryBudget(${c.id}, this.value)" title="Monthly budget">
+          <button class="small-btn" onclick="deleteCategory(${c.id})" title="Delete category">✕</button>
+        </div>`).join("")
+    : `<div class="meta">None yet.</div>`;
+}
+
+document.getElementById("catForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const name = document.getElementById("catName").value.trim();
+  const amount = parseFloat(document.getElementById("catBudget").value);
+  if (!name || !(amount >= 0)) return;
+  budget.categories.push({ id: Date.now(), name, budget: Math.round(amount * 100) / 100 });
+  document.getElementById("catName").value = "";
+  document.getElementById("catBudget").value = "";
+  saveBudget(); renderBudget();
+  document.getElementById("catName").focus();
+  toast(`+ CATEGORY ADDED: ${name.toUpperCase()}`);
+});
+
+function setCategoryBudget(id, value) {
+  const amount = parseFloat(value);
+  if (!(amount >= 0)) { renderCategoryList(); return; }
+  budget.categories.find(c => c.id === id).budget = Math.round(amount * 100) / 100;
+  saveBudget(); renderBudget();
+}
+
+function deleteCategory(id) {
+  const c = budget.categories.find(c => c.id === id);
+  const count = budget.expenses.filter(e => e.catId === id).length;
+  if (!confirm(`Delete category "${c.name}"${count ? ` and its ${count} expense${count === 1 ? "" : "s"}` : ""}?`)) return;
+  budget.categories = budget.categories.filter(c => c.id !== id);
+  budget.expenses = budget.expenses.filter(e => e.catId !== id);
+  saveBudget(); renderBudget();
+}
+
+document.getElementById("currencyInput").addEventListener("input", e => {
+  budget.currency = e.target.value || "€";
+  saveBudget(); renderBudget();
+});
+
+// --- Hover details on the bars ---
+document.addEventListener("mousemove", e => {
+  const tip = document.getElementById("tip");
+  const target = e.target.closest("[data-tip]");
+  if (!target) { tip.style.display = "none"; return; }
+  tip.textContent = target.dataset.tip;
+  tip.style.display = "block";
+  tip.style.left = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = Math.min(e.clientY + 14, window.innerHeight - tip.offsetHeight - 8) + "px";
+});
+
+// --- Start the budget page and open the last-used tab ---
+renderBudget();
+let startPage = "missions";
+try { startPage = localStorage.getItem("missionLog.page") || "missions"; } catch (e) { }
+showPage(startPage);
+</script>
+</body>
+</html>

@@ -11,6 +11,8 @@
 <meta name="theme-color" content="#05070d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- Supabase library for cloud sync (the app still works offline without it) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   /* ---------- Colours & basics ---------- */
   :root {
@@ -282,6 +284,21 @@
     box-shadow: 0 0 12px rgba(51,225,255,0.3);
   }
 
+  /* ---------- Cloud sync ---------- */
+  .tab.sync-tab { flex: 0 0 auto; padding: 10px 14px; letter-spacing: 1px; }
+  .sync-tab.synced { color: var(--green); border-color: var(--green); }
+  .sync-tab.syncing, .sync-tab.pending { color: var(--cyan); border-color: var(--cyan); }
+  .sync-tab.error { color: var(--amber); border-color: var(--amber); }
+  .btn-row { display: flex; gap: 8px; }
+  .btn-row > * { flex: 1; }
+  .alt-btn {
+    background: transparent; border: 1px solid var(--cyan); color: var(--cyan);
+    font-family: inherit; font-weight: bold; letter-spacing: 2px; padding: 10px 14px; cursor: pointer;
+  }
+  .alt-btn:hover { box-shadow: 0 0 10px rgba(51,225,255,0.5); }
+  .sync-msg { font-size: 12px; color: var(--muted); margin-top: 12px; min-height: 1em; line-height: 1.5; }
+  .sync-msg.bad { color: var(--amber); }
+
   footer { text-align: center; color: var(--muted); font-size: 11px; margin-top: 30px; letter-spacing: 1px; }
 </style>
 </head>
@@ -290,6 +307,7 @@
   <nav class="tabs">
     <button class="tab" data-page="missions" onclick="showPage('missions')">◈ MISSIONS</button>
     <button class="tab" data-page="budget" onclick="showPage('budget')">◈ BUDGET</button>
+    <button class="tab sync-tab" id="syncBtn" onclick="openSync()" title="Cloud sync">☁ <span id="syncLabel">OFF</span></button>
   </nav>
 
   <!-- ==================== MISSIONS PAGE ==================== -->
@@ -435,6 +453,18 @@
   </div>
 </div>
 
+<!-- Cloud sync window -->
+<div class="overlay hidden" id="syncPanel" onclick="if (event.target === this) closeSync()">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>☁ CLOUD SYNC</h3>
+      <button class="small-btn" onclick="closeSync()">✕ CLOSE</button>
+    </div>
+    <div id="syncBody"></div>
+    <div class="sync-msg" id="syncMsg"></div>
+  </div>
+</div>
+
 <div id="tip"></div>
 <div id="toasts"></div>
 
@@ -493,8 +523,10 @@ function load() {
   s.history = s.history || [];   // days on which all daily missions were finished
   return s;
 }
-function save() {
+// fromUser = false for automatic changes (like the midnight reset) that every device does by itself
+function save(fromUser = true) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* saving not available here */ }
+  if (fromUser) markChanged();
 }
 
 // Reset daily missions on a new day, weekly missions on a new week
@@ -510,7 +542,7 @@ function checkResets() {
     state.lastWeek = weekKey();
     changed = true;
   }
-  if (changed) { save(); render(); }
+  if (changed) { save(false); render(); }
 }
 
 // ===================== XP & LEVELS =====================
@@ -612,7 +644,7 @@ function openSettings(dateKey) {
   document.getElementById("newTitle").focus();
 }
 function closeSettings() { document.getElementById("settings").classList.add("hidden"); }
-document.addEventListener("keydown", e => { if (e.key === "Escape") { closeSettings(); closeBudgetSettings(); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeSettings(); closeBudgetSettings(); closeSync(); } });
 
 // Show "times needed" for daily/weekly, "date" for side missions
 function updateFormFields() {
@@ -803,6 +835,7 @@ function loadBudget() {
 }
 function saveBudget() {
   try { localStorage.setItem(BUDGET_KEY, JSON.stringify(budget)); } catch (e) { }
+  markChanged();
 }
 function money(n) {
   return budget.currency + Math.abs(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -985,6 +1018,201 @@ renderBudget();
 let startPage = "missions";
 try { startPage = localStorage.getItem("missionLog.page") || "missions"; } catch (e) { }
 showPage(startPage);
+
+// ===================== CLOUD SYNC (Supabase) =====================
+// Copy these two values from Supabase. They are meant to be public:
+// your data is protected by the database rules (only your login can read or change your row).
+const SUPABASE_URL = "https://jdhmnvkhlwhrasdosxrv.supabase.co";
+const SUPABASE_KEY = "sb_publishable_DEzqZF1xLqt_nXrGsUssDA_XpNGfWMl";
+const SYNC_KEY = "missionLog.sync.v1";
+
+let sb = null;        // the connection to Supabase
+let user = null;      // who is signed in (null = nobody)
+let pushTimer = null;
+
+// dirty = this device has changes the cloud doesn't have yet
+let sync = loadSync();
+function loadSync() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SYNC_KEY));
+    if (saved) return saved;
+    // First time: if this device already has data, treat it as "not uploaded yet"
+    return { dirty: !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(BUDGET_KEY)), lastModified: 0 };
+  } catch (e) { return { dirty: false, lastModified: 0 }; }
+}
+function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) { } }
+
+// Called on every change you make: remember it and upload it shortly after
+function markChanged() {
+  sync.dirty = true;
+  sync.lastModified = Date.now();
+  saveSync();
+  if (!user) return;
+  clearTimeout(pushTimer);
+  setSyncStatus("pending");
+  pushTimer = setTimeout(push, 1500);  // wait a moment so several quick clicks become one upload
+}
+
+// Upload this device's data to the cloud
+async function push() {
+  if (!sb || !user || !sync.dirty) return;
+  clearTimeout(pushTimer);
+  const stamp = sync.lastModified;
+  setSyncStatus("syncing");
+  const { error } = await sb.from("app_data").upsert({
+    user_id: user.id,
+    data: { missions: state, budget },
+    updated_at: new Date(stamp).toISOString(),
+  });
+  if (error) { console.warn("Sync upload failed:", error); setSyncStatus("error"); return; }
+  if (sync.lastModified === stamp) { sync.dirty = false; saveSync(); }  // nothing new happened meanwhile
+  setSyncStatus("synced");
+}
+
+// Replace this device's data with the cloud's copy
+function applyRemote(row) {
+  state = row.data.missions;
+  state.history = state.history || [];
+  budget = row.data.budget || { currency: "€", categories: [], expenses: [] };
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+    localStorage.setItem(BUDGET_KEY, JSON.stringify(budget));
+  } catch (e) { }
+  sync.dirty = false;
+  sync.lastModified = Date.parse(row.updated_at);
+  saveSync();
+  checkResets(); render(); renderBudget();
+}
+
+// Download from the cloud. Whichever side changed most recently wins.
+async function pull(askFirst = false) {
+  if (!sb || !user) return;
+  setSyncStatus("syncing");
+  const { data: row, error } = await sb.from("app_data").select("data, updated_at").eq("user_id", user.id).maybeSingle();
+  if (error) { console.warn("Sync download failed:", error); setSyncStatus("error"); return; }
+
+  if (!row) {  // nothing in the cloud yet: this device's data becomes the cloud copy
+    sync.dirty = true; sync.lastModified = sync.lastModified || Date.now(); saveSync();
+    await push();
+    return;
+  }
+  const remoteTime = Date.parse(row.updated_at);
+
+  if (askFirst) {  // just signed in on a device that has its own data: let the user choose
+    const useCloud = confirm("This account already has data in the cloud.\n\n" +
+      "OK = load the cloud data onto this device (recommended)\n" +
+      "Cancel = overwrite the cloud with this device's data");
+    if (useCloud) { applyRemote(row); toast("☁ CLOUD DATA LOADED"); setSyncStatus("synced"); }
+    else { sync.dirty = true; sync.lastModified = Date.now(); saveSync(); await push(); toast("☁ THIS DEVICE'S DATA UPLOADED"); }
+    return;
+  }
+  if (!sync.dirty && remoteTime === sync.lastModified) { setSyncStatus("synced"); return; }  // already up to date
+  if (!sync.dirty || remoteTime > sync.lastModified) { applyRemote(row); setSyncStatus("synced"); }
+  else await push();
+}
+
+// ----- Sync button & window -----
+function setSyncStatus(status) {
+  const labels = { local: "OFF", pending: "…", syncing: "…", synced: "ON", error: "OFFLINE" };
+  document.getElementById("syncLabel").textContent = labels[status];
+  document.getElementById("syncBtn").className = "tab sync-tab " + status;
+  const statusLine = document.getElementById("syncStatusLine");
+  if (statusLine) statusLine.textContent = {
+    local: "", pending: "Changes waiting to upload…", syncing: "Syncing…",
+    synced: "✔ Everything is synced.", error: "⚠ Can't reach the cloud. Changes are kept on this device and will upload later.",
+  }[status];
+}
+function syncMessage(text, bad = false) {
+  const el = document.getElementById("syncMsg");
+  el.textContent = text;
+  el.className = "sync-msg" + (bad ? " bad" : "");
+}
+
+function openSync() {
+  document.getElementById("syncPanel").classList.remove("hidden");
+  syncMessage("");
+  renderSyncPanel();
+}
+function closeSync() { document.getElementById("syncPanel").classList.add("hidden"); }
+
+function renderSyncPanel() {
+  const body = document.getElementById("syncBody");
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    body.innerHTML = `<div class="meta">Cloud sync isn't set up yet. Your data is saved on this device only.</div>`;
+  } else if (!sb) {
+    body.innerHTML = `<div class="meta">The sync service couldn't be loaded. Are you offline? Your data is still saved on this device.</div>`;
+  } else if (!user) {
+    body.innerHTML = `
+      <div class="meta" style="margin-bottom:14px">Sign in to sync your missions and budget between your devices.</div>
+      <form onsubmit="event.preventDefault(); signIn()">
+        <div class="field"><label for="syncEmail">EMAIL</label><input type="email" id="syncEmail" autocomplete="email" required></div>
+        <div class="field"><label for="syncPass">PASSWORD</label><input type="password" id="syncPass" autocomplete="current-password" minlength="6" required></div>
+        <div class="btn-row">
+          <button class="add-btn" type="submit">SIGN IN</button>
+          <button class="alt-btn" type="button" onclick="signUp()">CREATE ACCOUNT</button>
+        </div>
+      </form>`;
+  } else {
+    body.innerHTML = `
+      <div style="margin-bottom:6px">Signed in as <span style="color:var(--cyan)">${escapeHtml(user.email || "")}</span></div>
+      <div class="meta" id="syncStatusLine" style="margin-bottom:14px"></div>
+      <div class="btn-row">
+        <button class="add-btn" onclick="pull()">SYNC NOW</button>
+        <button class="alt-btn" onclick="signOut()">SIGN OUT</button>
+      </div>`;
+    setSyncStatus(document.getElementById("syncBtn").className.split(" ").pop());
+  }
+}
+
+function credentials() {
+  const email = document.getElementById("syncEmail").value.trim();
+  const password = document.getElementById("syncPass").value;
+  if (!email || password.length < 6) { syncMessage("Enter your email and a password of at least 6 characters.", true); return null; }
+  return { email, password };
+}
+async function signIn() {
+  const c = credentials(); if (!c) return;
+  syncMessage("Signing in…");
+  const { error } = await sb.auth.signInWithPassword(c);
+  if (error) syncMessage(error.message, true);
+}
+async function signUp() {
+  const c = credentials(); if (!c) return;
+  syncMessage("Creating account…");
+  const { data, error } = await sb.auth.signUp({ ...c, options: { emailRedirectTo: location.origin + location.pathname } });
+  if (error) syncMessage(error.message, true);
+  else if (!data.session) syncMessage("Account created! Check your email and click the confirmation link, then sign in here.");
+}
+async function signOut() {
+  await push();  // upload anything still waiting first
+  await sb.auth.signOut();
+  syncMessage("Signed out. Your data stays on this device.");
+}
+
+// ----- Start sync -----
+if (SUPABASE_URL && SUPABASE_KEY && window.supabase) {
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  sb.auth.onAuthStateChange((event, session) => {
+    const hadUser = !!user;
+    user = session ? session.user : null;
+    if (!user) { setSyncStatus("local"); renderSyncPanel(); return; }
+    if (!hadUser) {
+      setSyncStatus("syncing");
+      renderSyncPanel();
+      // A fresh sign-in on a device with its own unsynced data asks which copy to keep
+      const ask = event === "SIGNED_IN" && sync.dirty;
+      setTimeout(() => pull(ask), 0);  // run outside this callback (Supabase recommends this)
+    }
+  });
+  // Check for changes from your other devices whenever you come back to the app
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") pull();
+    else push();
+  });
+  window.addEventListener("online", () => pull());
+  setInterval(() => { if (document.visibilityState === "visible") pull(); }, 60 * 1000);
+}
+setSyncStatus("local");
 </script>
 </body>
 </html>

@@ -96,6 +96,12 @@
     white-space: nowrap;
   }
   .settings-btn:hover { border-color: var(--cyan); box-shadow: 0 0 10px rgba(51,225,255,0.5); }
+  .settings-btn.pink {
+    color: var(--magenta); border-color: var(--magenta);
+    text-shadow: 0 0 6px var(--magenta);
+    box-shadow: 0 0 8px rgba(255,61,187,0.35);
+  }
+  .settings-btn.pink:hover { background: rgba(255,61,187,0.12); box-shadow: 0 0 16px rgba(255,61,187,0.7); }
   .small-btn {
     background: transparent; border: 1px solid var(--cyan-dim); color: var(--muted);
     font-family: inherit; font-size: 11px; padding: 4px 8px; cursor: pointer;
@@ -255,6 +261,7 @@
   }
   .bar-label { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 15px; }
   .bar-val { font-size: 12px; color: var(--text); white-space: nowrap; }
+  .bar-right { display: flex; align-items: center; gap: 10px; }
   .bar-track {
     height: 10px; margin-top: 8px;
     background: #02060b; border: 1px solid rgba(27,111,133,0.6); border-radius: 4px; overflow: hidden;
@@ -318,7 +325,7 @@
         <h1>MISSION LOG</h1>
         <div class="subtitle" id="stardate"></div>
       </div>
-      <button class="settings-btn" onclick="openSettings()">⚙ SETTINGS</button>
+      <button class="settings-btn pink" onclick="openSettings()">+ ADD NEW MISSION</button>
     </div>
     <div class="status-row">
       <span>PILOT RANK: <span class="rank" id="rank"></span></span>
@@ -393,11 +400,11 @@
   <footer>Progress is saved automatically on this computer.</footer>
 </div>
 
-<!-- Settings window (hidden until you click ⚙ SETTINGS) -->
+<!-- Add mission window (hidden until you click + ADD NEW MISSION) -->
 <div class="overlay hidden" id="settings" onclick="if (event.target === this) closeSettings()">
   <div class="modal">
     <div class="modal-head">
-      <h3>⚙ SETTINGS</h3>
+      <h3>+ ADD NEW MISSION</h3>
       <button class="small-btn" onclick="closeSettings()">✕ CLOSE</button>
     </div>
     <form id="addForm">
@@ -777,7 +784,7 @@ function render(flashId) {
   for (const type in lists) {
     document.getElementById(type).innerHTML = lists[type].length
       ? lists[type].map(missionHtml).join("")
-      : `<div class="meta">No ${type} missions. Add one in ⚙ Settings${type === "side" ? " or by clicking a calendar day" : ""}.</div>`;
+      : `<div class="meta">No ${type} missions. Add one with + ADD NEW MISSION${type === "side" ? " or by clicking a calendar day" : ""}.</div>`;
   }
 
   const lvl = level();
@@ -891,7 +898,10 @@ function renderBudget() {
           <div class="bar-row" data-tip="${escapeHtml(tip)}">
             <div class="bar-label">
               <span>${escapeHtml(c.name)}</span>
-              <span class="bar-val">${money(spent)} / ${money(c.budget)}</span>
+              <span class="bar-right">
+                <span class="bar-val">${money(spent)} / ${money(c.budget)}</span>
+                <button class="small-btn" onclick="deleteCategory(${c.id})" title="Delete category">✕</button>
+              </span>
             </div>
             <div class="bar-track"><div class="bar-fill ${s.cls}" style="width:${pct(spent, c.budget)}%"></div></div>
             <div class="meta">${s.text}</div>
@@ -991,7 +1001,7 @@ function setCategoryBudget(id, value) {
 function deleteCategory(id) {
   const c = budget.categories.find(c => c.id === id);
   const count = budget.expenses.filter(e => e.catId === id).length;
-  if (!confirm(`Delete category "${c.name}"${count ? ` and its ${count} expense${count === 1 ? "" : "s"}` : ""}?`)) return;
+  if (!confirm(`Delete category "${c.name}"${count ? ` and its ${count} expense${count === 1 ? "" : "s"}` : ""}?\n\nThis can't be undone.`)) return;
   budget.categories = budget.categories.filter(c => c.id !== id);
   budget.expenses = budget.expenses.filter(e => e.catId !== id);
   saveBudget(); renderBudget();
